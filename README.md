@@ -25,7 +25,8 @@ From the repository root, run:
 python mzansi_anomaly_detection.py
 ```
 
-The script loads the CSV next to itself, standardizes the numeric features, and
+The script loads the CSV next to itself, imputes missing feature values,
+one-hot encodes categorical features, standardizes the resulting columns, and
 reports the number of records, K-distance range, global and local anomaly
 counts, and 5% score cutoffs. The Isolation Forest uses a fixed random seed so
 its results are reproducible for the same data and scikit-learn version.
@@ -39,9 +40,13 @@ features. The example includes several intentionally unusual values to
 demonstrate anomaly detection; it is not real customer data and should not be
 used to make business or financial decisions.
 
-To analyze a generated Milestone 1 dataset, replace the sample CSV while
-preserving a `customer_id` column and numeric feature columns. The script
-excludes `customer_id` and scales all remaining columns before detection.
+To analyze a generated Milestone 1 dataset, replace the sample CSV with that
+dataset, preserving a `customer_id` column. The script excludes `customer_id`,
+detects numeric and categorical feature columns, imputes missing numeric values
+with their median and missing categorical values with their most frequent
+value, one-hot encodes categorical columns, and scales the result before
+detection. Completely empty feature columns are ignored. The repository does
+not include the original Phase 1 dataset; the bundled sample remains synthetic.
 
 ## Detection methods
 
@@ -86,12 +91,12 @@ neighbors must be less than the number of records.
 cutoff = detector.calibrate_contamination(scores, target_fpr=0.05)
 ```
 
-Sorts a one-dimensional array of finite scores and returns the score at the
-requested lower-tail percentile. This provides a configurable score cutoff
-that can reflect an operational false-positive target. It is an empirical
-cutoff, not a measured false-positive rate: evaluating an actual FPR requires
-ground-truth labels. The method is intended for scores where lower values are
-more anomalous, such as Isolation Forest decision scores and LOF factors.
+Sorts a one-dimensional array of finite scores and returns an observed score
+from the requested lower tail (the score at `floor(target_fpr * sample_count)`,
+capped at the final score). This provides an empirical lower-tail cutoff, not a
+measured false-positive rate: evaluating an actual FPR requires labelled normal
+observations. The method is intended for scores where lower values are more
+anomalous, such as Isolation Forest decision scores and LOF factors.
 
 ## Use the class with your own data
 

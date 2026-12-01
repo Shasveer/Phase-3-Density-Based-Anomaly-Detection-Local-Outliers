@@ -5,8 +5,9 @@ from pathlib import Path
 
 import numpy as np
 from sklearn.ensemble import IsolationForest
+from sklearn.impute import SimpleImputer
 from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
 class MzansiAnomalyDetector:
@@ -71,26 +72,88 @@ class MzansiAnomalyDetector:
             raise ValueError("scores must contain only finite values.")
 
         sorted_scores = np.sort(scores)
-        return float(np.percentile(sorted_scores, target_fpr * 100))
+        index = min(
+            int(np.floor(target_fpr * len(sorted_scores))),
+            len(sorted_scores) - 1,
+        )
+        return float(sorted_scores[index])
 
 
 def _load_customer_features(csv_path):
     with csv_path.open(newline="", encoding="utf-8") as customer_file:
         reader = csv.DictReader(customer_file)
-        feature_names = [name for name in (reader.fieldnames or []) if name != "customer_id"]
-        if not feature_names:
-            raise ValueError(f"No numeric customer features found in {csv_path}.")
-
-        rows = []
-        for row in reader:
-            try:
-                rows.append([float(row[name]) for name in feature_names])
-            except (TypeError, ValueError, KeyError) as error:
-                raise ValueError(f"Invalid numeric feature value in {csv_path}.") from error
+        feature_names = [
+            name for name in (reader.fieldnames or []) if name and name != "customer_id"
+        ]
+        rows = list(reader)
 
     if not rows:
         raise ValueError(f"No customer records found in {csv_path}.")
-    return np.asarray(rows, dtype=float)
+
+    numeric_features = []
+    categorical_features = []
+    for name in feature_names:
+        values = [row.get(name, "") for row in rows]
+        present_values = [
+            value.strip()
+            for value in values
+            if value is not None
+            and value.strip().lower() not in ("", "na", "n/a", "nan", "null")
+        ]
+        if not present_values:
+            continue
+        try:
+            numeric_values = [float(value) for value in present_values]
+        except ValueError:
+            categorical_features.append(name)
+        else:
+            if not np.isfinite(numeric_values).all():
+                raise ValueError(f"Non-finite numeric feature value in {csv_path}.")
+            numeric_features.append(name)
+
+    if not numeric_features and not categorical_features:
+        raise ValueError(f"No usable customer features found in {csv_path}.")
+
+    feature_arrays = []
+    if numeric_features:
+        numeric_rows = []
+        for row in rows:
+            numeric_rows.append([
+                _parse_numeric_value(row.get(name)) for name in numeric_features
+            ])
+        feature_arrays.append(
+            SimpleImputer(strategy="median").fit_transform(numeric_rows)
+        )
+
+    if categorical_features:
+        categorical_rows = [
+            [
+                _parse_categorical_value(row.get(name))
+                for name in categorical_features
+            ]
+            for row in rows
+        ]
+        imputed_categories = SimpleImputer(strategy="most_frequent").fit_transform(
+            categorical_rows
+        )
+        encoded_categories = OneHotEncoder(handle_unknown="ignore").fit_transform(
+            imputed_categories
+        )
+        feature_arrays.append(encoded_categories.toarray())
+
+    return np.column_stack(feature_arrays)
+
+
+def _parse_numeric_value(value):
+    if value is None or value.strip().lower() in ("", "na", "n/a", "nan", "null"):
+        return np.nan
+    return float(value)
+
+
+def _parse_categorical_value(value):
+    if value is None or value.strip().lower() in ("", "na", "n/a", "nan", "null"):
+        return np.nan
+    return value.strip()
 
 
 def main():
